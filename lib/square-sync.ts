@@ -168,44 +168,52 @@ async function orderNames(locationId: string, orderIds: string[]): Promise<Recor
 
 export type CashlessRow = [string, number, string, string, string, string];
 
-export async function fetchSquareCashless(day: string): Promise<CashlessRow[]> {
-  const { begin, end } = jstDayRange(day);
-  const locs = await sq<{ locations?: Location[] }>("GET", "/locations");
+/** 1店舗分：期間内の決済と返金を取得 */
+async function fetchLocation(loc: Location, begin: string, end: string): Promise<CashlessRow[]> {
   const rows: CashlessRow[] = [];
+  const q = `location_id=${loc.id}&begin_time=${encodeURIComponent(begin)}&end_time=${encodeURIComponent(end)}&limit=100`;
+  const [allPayments, allRefunds] = await Promise.all([
+    listAll<Payment>(`/payments?${q}`, "payments"),
+    listAll<Refund>(`/refunds?${q}&status=COMPLETED`, "refunds"),
+  ]);
+  const payments = allPayments.filter(isTarget);
+  const names = await orderNames(loc.id, payments.map((p) => p.order_id).filter((x): x is string => !!x));
+  for (const p of payments) {
+    rows.push([
+      toJstDate(p.created_at),
+      p.total_money?.amount ?? 0,
+      (p.order_id && names[p.order_id]) || "",
+      loc.name,
+      methodLabel(p),
+      p.id,
+    ]);
+  }
 
-  for (const loc of locs.locations ?? []) {
-    const q = `location_id=${loc.id}&begin_time=${encodeURIComponent(begin)}&end_time=${encodeURIComponent(end)}&limit=100`;
-    const payments = (await listAll<Payment>(`/payments?${q}`, "payments")).filter(isTarget);
-    const names = await orderNames(loc.id, payments.map((p) => p.order_id).filter((x): x is string => !!x));
-    for (const p of payments) {
-      rows.push([
-        toJstDate(p.created_at),
-        p.total_money?.amount ?? 0,
-        (p.order_id && names[p.order_id]) || "",
-        loc.name,
-        methodLabel(p),
-        p.id,
-      ]);
-    }
-
-    // 返金（返金日の行としてマイナスで計上）
-    const refunds = (await listAll<Refund>(`/refunds?${q}&status=COMPLETED`, "refunds")).filter((r) => r.status === "COMPLETED");
-    for (const r of refunds) {
-      const { payment } = await sq<{ payment: Payment }>("GET", `/payments/${r.payment_id}`);
-      if (!payment || payment.source_type === "CASH" || payment.source_type === "EXTERNAL") continue;
-      if (payment.application_details?.square_product === "INVOICES") continue;
-      const nm = payment.order_id ? (await orderNames(loc.id, [payment.order_id]))[payment.order_id] ?? "" : "";
-      rows.push([
-        toJstDate(r.created_at),
-        -(r.amount_money?.amount ?? 0),
-        `返金${nm ? `（${nm}）` : ""}`,
-        loc.name,
-        methodLabel(payment),
-        `refund:${r.id}`,
-      ]);
-    }
+  // 返金（返金日の行としてマイナスで計上）
+  for (const r of allRefunds.filter((x) => x.status === "COMPLETED")) {
+    const { payment } = await sq<{ payment: Payment }>("GET", `/payments/${r.payment_id}`);
+    if (!payment || payment.source_type === "CASH" || payment.source_type === "EXTERNAL") continue;
+    if (payment.application_details?.square_product === "INVOICES") continue;
+    const nm = payment.order_id ? (await orderNames(loc.id, [payment.order_id]))[payment.order_id] ?? "" : "";
+    rows.push([
+      toJstDate(r.created_at),
+      -(r.amount_money?.amount ?? 0),
+      `返金${nm ? `（${nm}）` : ""}`,
+      loc.name,
+      methodLabel(payment),
+      `refund:${r.id}`,
+    ]);
   }
   return rows;
+}
+
+/** 期間（日本時間 from〜to の日付）の取り込み対象をまとめて取得。店舗ごとに並列で取りに行く */
+export async function fetchSquareCashless(fromDay: string, toDay: string): Promise<CashlessRow[]> {
+  const begin = jstDayRange(fromDay).begin;
+  const end = jstDayRange(toDay).end;
+  const locs = await sq<{ locations?: Location[] }>("GET", "/locations");
+  const results = await Promise.all((locs.locations ?? []).map((loc) => fetchLocation(loc, begin, end)));
+  return results.flat();
 }
 
 // ---- シートへ反映 ----
@@ -216,8 +224,8 @@ export async function fetchSquareCashless(day: string): Promise<CashlessRow[]> {
  */
 export async function syncDays(days: string[]): Promise<{ added: number; removedCsv: number }> {
   const sheets = getSheetsClient();
-  const fetched: CashlessRow[] = [];
-  for (const day of days) fetched.push(...(await fetchSquareCashless(day)));
+  const sorted = [...days].sort();
+  const fetched = await fetchSquareCashless(sorted[0], sorted[sorted.length - 1]);
 
   const res = await sheets.spreadsheets.values.get({ spreadsheetId: SPREADSHEET_ID, range: `${SHEET}!A2:F` });
   const existing = res.data.values ?? [];
