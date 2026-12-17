@@ -21,7 +21,7 @@ export async function GET(req: NextRequest) {
   try {
     const days = isDate(from) ? dayList(from!, isDate(to) ? to! : jstDaysAgo(1)) : [jstDaysAgo(3), jstDaysAgo(2), jstDaysAgo(1)];
     const r = await syncDays(days);
-    const summary = `${days[0]}〜${days[days.length - 1]}：${r.added}件追加${r.removedCsv ? `／CSV由来${r.removedCsv}件を削除` : ""}`;
+    const summary = `${days[0]}〜${days[days.length - 1]}：${r.added}件追加${r.feeUpdated ? `／手数料${r.feeUpdated}件を反映` : ""}${r.removedCsv ? `／CSV由来${r.removedCsv}件を削除` : ""}`;
     await writeSyncLog(summary);
     return NextResponse.json({ ok: true, summary });
   } catch (e) {

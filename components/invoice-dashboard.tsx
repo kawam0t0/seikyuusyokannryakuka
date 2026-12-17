@@ -1363,7 +1363,7 @@ ${otherLines.length > 0 ? `<div class="section">
                 <div className="grid grid-cols-3 gap-3">
                   {[
                     { label: "現金売上（税抜）", val: cashExTax },
-                    { label: "キャッシュレス（税抜）", val: cashlessExTax },
+                    { label: "キャッシュレス（手数料差引後・税抜）", val: cashlessExTax },
                     { label: "サブスク（税抜）", val: memberExTax },
                   ].map(({ label, val }) => (
                     <div key={label} className="rounded-lg bg-muted px-3 py-2 text-xs">

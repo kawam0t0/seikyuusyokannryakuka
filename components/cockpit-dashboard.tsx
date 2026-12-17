@@ -301,7 +301,7 @@ export function CockpitDashboard({ storeNames, masters = {}, onStateChange }: Pr
                 <div className="flex items-center gap-2">
                   <span className="w-2.5 h-2.5 rounded-full bg-blue-500" />
                   <span className="text-xs font-medium uppercase tracking-widest text-muted-foreground">
-                    キャッシュレス売上
+                    キャッシュレス売上（手数料差引後）
                   </span>
                 </div>
                 <p className="text-3xl font-bold text-foreground">
@@ -315,6 +315,16 @@ export function CockpitDashboard({ storeNames, masters = {}, onStateChange }: Pr
                     <p className="text-xs text-muted-foreground">
                       税抜: {fmt(cashlessExTax)}
                     </p>
+                    {summary.cashlessFee !== 0 && (
+                      <p className="text-xs text-muted-foreground">
+                        決済額 {fmt(summary.cashlessGross)} − 手数料 {fmt(summary.cashlessFee)}
+                      </p>
+                    )}
+                    {summary.cashlessFeePending > 0 && (
+                      <p className="text-xs text-amber-600">
+                        手数料未確定の決済が{summary.cashlessFeePending}件あります（決済額のまま計上中・翌晩に反映）
+                      </p>
+                    )}
                     {Object.keys(summary.cashlessByMethod ?? {}).length > 0 && (
                       <div className="mt-2 space-y-1 border-t border-border pt-2">
                         {Object.entries(summary.cashlessByMethod)

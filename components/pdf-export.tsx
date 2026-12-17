@@ -21,7 +21,7 @@ type Props = {
 
 const CATEGORY_LABEL: Record<string, string> = {
   cash: "現金売上",
-  cashless: "キャッシュレス売上",
+  cashless: "キャッシュレス売上（手数料差引後）",
   member: "サブスク売上",
 };
 
@@ -165,7 +165,7 @@ export function PdfExport({
       <div style="font-size:10px;color:#64748b;margin-top:3px;">税抜: ${fmt(cashExTax)}</div>
     </div>
     <div style="flex:1;background:#f8fafc;border-radius:6px;padding:12px 14px;border-left:3px solid #3b82f6;">
-      <div style="font-size:9px;color:#64748b;margin-bottom:4px;">キャッシュレス売上</div>
+      <div style="font-size:9px;color:#64748b;margin-bottom:4px;">キャッシュレス売上（手数料差引後）</div>
       <div style="font-size:14px;font-weight:700;color:#1d4ed8;">${fmt(cashless)}</div>
       <div style="font-size:10px;color:#64748b;margin-top:3px;">税抜: ${fmt(cashlessExTax)}</div>
     </div>

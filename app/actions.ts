@@ -22,6 +22,11 @@ export type SalesSummary = {
   member: number;
   /** キャッシュレスの決済方法別の合計（Square自動取り込み分。CSV由来は「不明」） */
   cashlessByMethod: Record<string, number>;
+  /** キャッシュレスの決済額（手数料を引く前）と手数料の合計 */
+  cashlessGross: number;
+  cashlessFee: number;
+  /** 手数料が未確定（翌晩以降に反映）の件数 */
+  cashlessFeePending: number;
   details: SalesRow[];
   period: string;
 };
@@ -69,7 +74,7 @@ export async function fetchSalesSummary(
     }),
     sheets.spreadsheets.values.get({
       spreadsheetId: SPREADSHEET_ID,
-      range: "CASHLESS!A2:F",
+      range: "CASHLESS!A2:H",
     }),
     sheets.spreadsheets.values.get({
       spreadsheetId: SPREADSHEET_ID,
@@ -125,8 +130,12 @@ export async function fetchSalesSummary(
     });
   }
 
-  // ---- CASHLESS: A=日付, B=売上, C=商品名, D=店舗名, E=決済方法, F=決済ID ----
+  // ---- CASHLESS: A=日付, B=売上(決済額), C=商品名, D=店舗名, E=決済方法, F=決済ID, G=手数料, H=純額 ----
+  // キャッシュレス売上は「手数料を引いた純額（H列）」で集計する。手数料未確定・CSV由来の行は B列の金額を使う
   let cashlessTotal = 0;
+  let cashlessGross = 0;
+  let cashlessFee = 0;
+  let cashlessFeePending = 0;
   const cashlessByMethod: Record<string, number> = {};
   const cashlessDetails: SalesRow[] = [];
   for (const row of cashlessRows) {
@@ -137,7 +146,14 @@ export async function fetchSalesSummary(
     const method = String(row[4] ?? "").trim() || "不明";
     if (!isTargetMonth(dateStr)) continue;
     if (!matchStore(store)) continue;
-    const amount = parseAmount(amountStr);
+    const gross = parseAmount(amountStr);
+    const fromSquare = String(row[5] ?? "").trim() !== "";
+    const feeStr = String(row[6] ?? "").trim();
+    const netStr = String(row[7] ?? "").trim();
+    const amount = netStr !== "" ? parseAmount(netStr) : gross;
+    if (feeStr !== "") cashlessFee += parseAmount(feeStr);
+    if (fromSquare && feeStr === "") cashlessFeePending += 1;
+    cashlessGross += gross;
     cashlessTotal += amount;
     cashlessByMethod[method] = (cashlessByMethod[method] ?? 0) + amount;
     cashlessDetails.push({
@@ -199,6 +215,9 @@ export async function fetchSalesSummary(
     cash: cashTotal,
     cashless: finalCashless,
     cashlessByMethod: isAshikagaMidorimachi ? {} : cashlessByMethod,
+    cashlessGross: isAshikagaMidorimachi ? 0 : cashlessGross,
+    cashlessFee: isAshikagaMidorimachi ? 0 : cashlessFee,
+    cashlessFeePending: isAshikagaMidorimachi ? 0 : cashlessFeePending,
     member: memberTotal,
     details: finalDetails,
     period,

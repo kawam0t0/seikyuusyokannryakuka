@@ -7,7 +7,8 @@
 // 返金: 返金日の行として、マイナス金額で取り込む
 //
 // CASHLESS シートの列
-//   A=日付(YYYY/MM/DD) B=売上 C=商品名 D=店舗名 E=決済方法 F=決済ID(重複防止)
+//   A=日付(YYYY/MM/DD) B=売上(決済額・税込) C=商品名 D=店舗名 E=決済方法 F=決済ID(重複防止)
+//   G=決済手数料 H=純額(B−G)  ※手数料がまだ確定していない行は G・H が空欄（翌晩以降に埋まる）
 // --------------------------------------------------------
 import { getSheetsClient, SPREADSHEET_ID } from "@/lib/google-sheets";
 
@@ -26,13 +27,28 @@ type Payment = {
   status: string;
   source_type?: string;
   total_money?: Money;
+  processing_fee?: { amount_money?: Money }[];
   location_id: string;
   order_id?: string;
   card_details?: { card?: { card_brand?: string } };
   wallet_details?: { brand?: string };
   application_details?: { square_product?: string };
 };
-type Refund = { id: string; created_at: string; status: string; payment_id: string; amount_money?: Money; location_id: string };
+type Refund = {
+  id: string;
+  created_at: string;
+  status: string;
+  payment_id: string;
+  amount_money?: Money;
+  processing_fee?: { amount_money?: Money }[];
+  location_id: string;
+};
+
+/** 手数料の合計（未確定なら null）。返金の場合は戻ってくる手数料がマイナスで入る */
+function feeOf(fees?: { amount_money?: Money }[]): number | null {
+  if (!fees || fees.length === 0) return null;
+  return fees.reduce((s, f) => s + (f.amount_money?.amount ?? 0), 0);
+}
 type Location = { id: string; name: string; status: string };
 type Order = { id: string; line_items?: { name?: string; variation_name?: string; quantity?: string }[] };
 
@@ -166,7 +182,12 @@ async function orderNames(locationId: string, orderIds: string[]): Promise<Recor
   return names;
 }
 
-export type CashlessRow = [string, number, string, string, string, string];
+/** [日付, 売上, 商品名, 店舗名, 決済方法, 決済ID, 手数料, 純額]（手数料未確定なら手数料・純額は ""） */
+export type CashlessRow = [string, number, string, string, string, string, number | "", number | ""];
+
+function withFee(gross: number, fee: number | null): [number | "", number | ""] {
+  return fee === null ? ["", ""] : [fee, gross - fee];
+}
 
 /** 1店舗分：期間内の決済と返金を取得 */
 async function fetchLocation(loc: Location, begin: string, end: string): Promise<CashlessRow[]> {
@@ -179,13 +200,15 @@ async function fetchLocation(loc: Location, begin: string, end: string): Promise
   const payments = allPayments.filter(isTarget);
   const names = await orderNames(loc.id, payments.map((p) => p.order_id).filter((x): x is string => !!x));
   for (const p of payments) {
+    const gross = p.total_money?.amount ?? 0;
     rows.push([
       toJstDate(p.created_at),
-      p.total_money?.amount ?? 0,
+      gross,
       (p.order_id && names[p.order_id]) || "",
       loc.name,
       methodLabel(p),
       p.id,
+      ...withFee(gross, feeOf(p.processing_fee)),
     ]);
   }
 
@@ -195,13 +218,15 @@ async function fetchLocation(loc: Location, begin: string, end: string): Promise
     if (!payment || payment.source_type === "CASH" || payment.source_type === "EXTERNAL") continue;
     if (payment.application_details?.square_product === "INVOICES") continue;
     const nm = payment.order_id ? (await orderNames(loc.id, [payment.order_id]))[payment.order_id] ?? "" : "";
+    const gross = -(r.amount_money?.amount ?? 0);
     rows.push([
       toJstDate(r.created_at),
-      -(r.amount_money?.amount ?? 0),
+      gross,
       `返金${nm ? `（${nm}）` : ""}`,
       loc.name,
       methodLabel(payment),
       `refund:${r.id}`,
+      ...withFee(gross, feeOf(r.processing_fee)),
     ]);
   }
   return rows;
@@ -222,14 +247,32 @@ export async function fetchSquareCashless(fromDay: string, toDay: string): Promi
  * - 決済IDが既にある行は追加しない（何度実行しても重複しない）
  * - AUTO_SYNC_START 以降の日付で、決済IDの無い行（CSVで取り込んだ行）は削除する
  */
-export async function syncDays(days: string[]): Promise<{ added: number; removedCsv: number }> {
+export async function syncDays(days: string[]): Promise<{ added: number; removedCsv: number; feeUpdated: number }> {
   const sheets = getSheetsClient();
   const sorted = [...days].sort();
   const fetched = await fetchSquareCashless(sorted[0], sorted[sorted.length - 1]);
 
-  const res = await sheets.spreadsheets.values.get({ spreadsheetId: SPREADSHEET_ID, range: `${SHEET}!A2:F` });
+  const res = await sheets.spreadsheets.values.get({ spreadsheetId: SPREADSHEET_ID, range: `${SHEET}!A2:H` });
   const existing = res.data.values ?? [];
   const existingIds = new Set(existing.map((r) => String(r[5] ?? "")).filter(Boolean));
+
+  // 取り込み済みの行で、手数料がまだ空欄のものを埋める（手数料は決済の数時間後に確定するため）
+  const fetchedById = new Map(fetched.map((r) => [r[5], r]));
+  const feeUpdates: { range: string; values: (number | "")[][] }[] = [];
+  existing.forEach((r, i) => {
+    const id = String(r[5] ?? "");
+    if (!id || String(r[6] ?? "") !== "") return;
+    const f = fetchedById.get(id);
+    if (f && f[6] !== "") feeUpdates.push({ range: `${SHEET}!G${i + 2}:H${i + 2}`, values: [[f[6], f[7]]] });
+  });
+  if (feeUpdates.length > 0) {
+    for (let i = 0; i < feeUpdates.length; i += 500) {
+      await sheets.spreadsheets.values.batchUpdate({
+        spreadsheetId: SPREADSHEET_ID,
+        requestBody: { valueInputOption: "RAW", data: feeUpdates.slice(i, i + 500) },
+      });
+    }
+  }
 
   // CSV由来の行（F列が空）のうち、対象日のものを削除
   const targetDates = new Set(days.filter((d) => d >= AUTO_SYNC_START).map((d) => d.replace(/-/g, "/")));
@@ -259,13 +302,13 @@ export async function syncDays(days: string[]): Promise<{ added: number; removed
   if (toAdd.length > 0) {
     await sheets.spreadsheets.values.append({
       spreadsheetId: SPREADSHEET_ID,
-      range: `${SHEET}!A:F`,
+      range: `${SHEET}!A:H`,
       valueInputOption: "RAW",
       insertDataOption: "INSERT_ROWS",
       requestBody: { values: toAdd },
     });
   }
-  return { added: toAdd.length, removedCsv: deleteIdx.length };
+  return { added: toAdd.length, removedCsv: deleteIdx.length, feeUpdated: feeUpdates.length };
 }
 
 /** 最終取り込み結果を SQUARE_SYNC シートに記録 */
