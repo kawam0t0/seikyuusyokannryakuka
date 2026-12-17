@@ -1,0 +1,5 @@
+{
+  "crons": [
+    { "path": "/api/cron/square-cashless", "schedule": "0 18 * * *" }
+  ]
+}

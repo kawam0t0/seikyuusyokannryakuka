@@ -12,6 +12,7 @@ export type SalesRow = {
   itemName: string;
   quantity?: string;
   category: "cash" | "cashless" | "member";
+  method?: string; // キャッシュレスの決済方法（VISA・PayPayなど）
   sheetRowIndex?: number; // CASHシート上の実際の行番号（1始まり、ヘッダー込み）
 };
 
@@ -19,6 +20,8 @@ export type SalesSummary = {
   cash: number;
   cashless: number;
   member: number;
+  /** キャッシュレスの決済方法別の合計（Square自動取り込み分。CSV由来は「不明」） */
+  cashlessByMethod: Record<string, number>;
   details: SalesRow[];
   period: string;
 };
@@ -66,7 +69,7 @@ export async function fetchSalesSummary(
     }),
     sheets.spreadsheets.values.get({
       spreadsheetId: SPREADSHEET_ID,
-      range: "CASHLESS!A2:D",
+      range: "CASHLESS!A2:F",
     }),
     sheets.spreadsheets.values.get({
       spreadsheetId: SPREADSHEET_ID,
@@ -122,24 +125,28 @@ export async function fetchSalesSummary(
     });
   }
 
-  // ---- CASHLESS: A=日付, B=売上, C=商品名, D=店舗名 ----
+  // ---- CASHLESS: A=日付, B=売上, C=商品名, D=店舗名, E=決済方法, F=決済ID ----
   let cashlessTotal = 0;
+  const cashlessByMethod: Record<string, number> = {};
   const cashlessDetails: SalesRow[] = [];
   for (const row of cashlessRows) {
     const dateStr = (row[0] as string | undefined) ?? "";
     const amountStr = (row[1] as string | undefined) ?? "0";
     const itemName = (row[2] as string | undefined) ?? "";
     const store = (row[3] as string | undefined) ?? "";
+    const method = String(row[4] ?? "").trim() || "不明";
     if (!isTargetMonth(dateStr)) continue;
     if (!matchStore(store)) continue;
     const amount = parseAmount(amountStr);
     cashlessTotal += amount;
+    cashlessByMethod[method] = (cashlessByMethod[method] ?? 0) + amount;
     cashlessDetails.push({
       date: dateStr,
       amount,
       storeName: store,
       itemName,
       category: "cashless",
+      method,
     });
   }
 
@@ -191,6 +198,7 @@ export async function fetchSalesSummary(
   return {
     cash: cashTotal,
     cashless: finalCashless,
+    cashlessByMethod: isAshikagaMidorimachi ? {} : cashlessByMethod,
     member: memberTotal,
     details: finalDetails,
     period,
@@ -292,4 +300,12 @@ export async function appendCashlessRows(
   });
 
   return { appended: newRows.length, skipped };
+}
+
+// --------------------------------------------------------
+// Square 自動取り込みの最終結果（SQUARE_SYNC シート）
+// --------------------------------------------------------
+export async function fetchSquareSyncStatus(): Promise<{ at: string; result: string } | null> {
+  const { readSyncLog } = await import("@/lib/square-sync");
+  return readSyncLog();
 }

@@ -4,7 +4,7 @@ import { useState, useMemo, useCallback, useTransition, useEffect } from "react"
 import type { StoreMasterMap } from "@/lib/store-master";
 import { ChevronDown } from "lucide-react";
 import { fetchSalesSummary, deleteCashRow, updateCashRow, type SalesSummary } from "@/app/actions";
-import { CsvUploader } from "@/components/csv-uploader";
+import { SquareSyncStatus } from "@/components/square-sync-status";
 import { DetailsTable } from "@/components/details-table";
 import { PdfExport } from "@/components/pdf-export";
 
@@ -258,8 +258,8 @@ export function CockpitDashboard({ storeNames, masters = {}, onStateChange }: Pr
           </div>
         )}
 
-        {/* CSV アップローダー */}
-        <CsvUploader />
+        {/* キャッシュレス売上は Square から毎晩自動取り込み */}
+        <SquareSyncStatus />
 
         {/* ローディングオーバーレイ */}
         {isPending && (
@@ -315,6 +315,18 @@ export function CockpitDashboard({ storeNames, masters = {}, onStateChange }: Pr
                     <p className="text-xs text-muted-foreground">
                       税抜: {fmt(cashlessExTax)}
                     </p>
+                    {Object.keys(summary.cashlessByMethod ?? {}).length > 0 && (
+                      <div className="mt-2 space-y-1 border-t border-border pt-2">
+                        {Object.entries(summary.cashlessByMethod)
+                          .sort((a, b) => b[1] - a[1])
+                          .map(([m, v]) => (
+                            <div key={m} className="flex justify-between text-xs">
+                              <span className="text-muted-foreground">{m}</span>
+                              <span className="tabular-nums text-foreground">{fmt(v)}</span>
+                            </div>
+                          ))}
+                      </div>
+                    )}
                   </>
                 )}
               </div>
