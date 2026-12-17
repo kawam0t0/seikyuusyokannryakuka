@@ -315,11 +315,6 @@ export function CockpitDashboard({ storeNames, masters = {}, onStateChange }: Pr
                     <p className="text-xs text-muted-foreground">
                       税抜: {fmt(cashlessExTax)}
                     </p>
-                    {summary.cashlessFee !== 0 && (
-                      <p className="text-xs text-muted-foreground">
-                        決済額 {fmt(summary.cashlessGross)} − 手数料 {fmt(summary.cashlessFee)}
-                      </p>
-                    )}
                     {summary.cashlessFeePending > 0 && (
                       <p className="text-xs text-amber-600">
                         手数料未確定の決済が{summary.cashlessFeePending}件あります（決済額のまま計上中・翌晩に反映）
