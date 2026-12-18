@@ -337,8 +337,9 @@ export function InvoiceDashboard({
   // 無償期間中は常に0円
   const regMaintAmount = regMaint.isTargetMonth && !regMaint.isFree ? parseFloat(regMaintInput) || 0 : 0;
   const showRegMaintLine = regMaint.isTargetMonth && (regMaint.isFree || regMaintAmount > 0);
-  // ダイヤルパッド通信費：鹿児島中山店のみ¥3,000
-  const dialpadFee = selectedStore.includes("鹿児島中山") ? 3000 : 0;
+  // ダイヤルパッド通信費：鹿児島中山店・鹿児島吉野店は¥3,000
+  const DIALPAD_STORES = ["鹿児島中山", "鹿児島吉野"];
+  const dialpadFee = DIALPAD_STORES.some((s) => selectedStore.includes(s)) ? 3000 : 0;
   // マイクロファイバー分割料金：高崎棟高店のみ
   const microfiberFee = isTakasaki ? MICROFIBER_FEE : 0;
   // その他請求項目（非表示のときは請求に含めない）
